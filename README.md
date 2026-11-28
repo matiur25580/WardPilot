@@ -13,11 +13,11 @@ WardPilot is a multi-tenant hospital operations platform for coordinating facili
 | Milestone | Status | Implemented scope |
 | --- | --- | --- |
 | 1. Foundation | Merged | MERN TypeScript monorepo, environment validation, API health/readiness, Dockerfiles/Compose, tests and GitHub Actions CI |
-| 2. Identity & tenancy | Merged — PR #1 | Registration/login, bcrypt password hashing, access/refresh token lifecycle, tenant-bound membership and role-based access |
-| 3. Hospital & resource registry | Merged — PR #2 | Tenant-scoped facilities, departments, buildings, wards and beds; validated bed status transitions |
-| 4. Patient-flow operations | Merged — PR #3 | Operational admissions, bed transfers, discharge handoffs and append-only patient-flow events |
-| 5. Workforce & inventory | Merged — PR #4 | Shift scheduling with overlap prevention, critical-supply catalogue and transaction-backed stock movement ledger |
-| 6. Operational intelligence | Merged — PR #5 | Tenant-scoped capacity, patient-flow, workforce and inventory aggregates with deterministic operational signals |
+| 2. Identity & tenancy | Implemented on `main` | Registration/login, bcrypt password hashing, access/refresh token lifecycle, tenant-bound membership and role-based access |
+| 3. Hospital & resource registry | Merged — PR #1 | Tenant-scoped facilities, departments, buildings, wards and beds; validated bed status transitions |
+| 4. Patient-flow operations | Merged — PR #2 | Operational admissions, bed transfers, discharge handoffs and append-only patient-flow events |
+| 5. Workforce & inventory | Merged — PR #3 | Shift scheduling with overlap prevention, critical-supply catalogue and transaction-backed stock movement ledger |
+| 6. Operational intelligence | Merged — PR #4 | Tenant-scoped capacity, patient-flow, workforce and inventory aggregates with deterministic operational signals |
 | 7. Audit & governance | Merged — PR #5 | Role-restricted, tenant-scoped operational audit history with privacy allow-listing |
 
 A merged milestone indicates repository implementation, not a clinical certification, independent security audit or production-readiness approval. The open PR #6 is a separate hardening change; this README documents the current `main` branch.
