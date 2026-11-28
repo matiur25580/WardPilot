@@ -149,13 +149,19 @@ resourceRouter.patch('/beds/:bedId/status', requireRoles('owner', 'admin', 'mana
     const bedId = idSchema.parse(req.params.bedId);
     const { status } = z.object({ status: z.enum(bedStatuses) }).parse(req.body);
     const org = tenantId(req);
-    const bed = await Bed.findOne({ _id: bedId, organizationId: org });
+    const bed = await Bed.findOne({ _id: bedId, organizationId: org }).select('_id status label facilityId').lean();
     if (!bed) fail(404, 'BED_NOT_FOUND', 'The bed was not found in this organization.');
     assertBedStatusTransition(bed.status, status);
     const previousStatus = bed.status;
-    bed.status = status;
-    await bed.save();
-    await recordAuditEvent({ organizationId: org, actorId: req.auth!.userId, action: 'bed.status_changed', entityType: 'bed', entityId: bed._id, facilityId: bed.facilityId, summary: `Bed ${bed.label} changed from ${previousStatus} to ${status}.`, details: { bedLabel: bed.label, fromStatus: previousStatus, toStatus: status } });
-    res.json({ success: true, data: bed });
+    // Compare-and-set the previous state so concurrent requests cannot both
+    // transition the same bed from a stale status snapshot.
+    const updated = await Bed.findOneAndUpdate(
+      { _id: bedId, organizationId: org, status: previousStatus },
+      { $set: { status } },
+      { new: true, runValidators: true },
+    );
+    if (!updated) fail(409, 'BED_STATUS_CONFLICT', 'The bed status changed during this request. Refresh and try again.');
+    await recordAuditEvent({ organizationId: org, actorId: req.auth!.userId, action: 'bed.status_changed', entityType: 'bed', entityId: updated._id, facilityId: updated.facilityId, summary: `Bed ${updated.label} changed from ${previousStatus} to ${status}.`, details: { bedLabel: updated.label, fromStatus: previousStatus, toStatus: status } });
+    res.json({ success: true, data: updated });
   } catch (error) { next(error); }
 });
