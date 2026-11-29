@@ -100,15 +100,28 @@ export async function createInventoryItem(org: string, actor: string, input: {
   facilityId: string; itemCode: string; name: string; category: string; unit: string; reorderPoint: number; parLevel: number;
 }) {
   if (!validId(input.facilityId)) fail(400, 'INVALID_FACILITY_ID', 'A valid facility identifier is required.');
-  const facility = await Facility.findOne({ _id: input.facilityId, organizationId: org, status: 'active' }).select('_id').lean();
-  if (!facility) fail(404, 'FACILITY_NOT_FOUND', 'The active facility was not found in this organization.');
   if (input.parLevel < input.reorderPoint) fail(400, 'INVALID_STOCK_LEVELS', 'Par level must be greater than or equal to the reorder point.');
-  const item = await InventoryItem.create({
-    ...input, itemCode: input.itemCode.toUpperCase(), organizationId: org,
-    onHand: 0, createdBy: actor, updatedBy: actor
-  });
-  await recordAuditEvent({ organizationId: org, actorId: actor, action: 'inventory_item.created', entityType: 'inventory_item', entityId: item._id, facilityId: item.facilityId, summary: `Inventory item ${item.itemCode} created.`, details: { itemCode: item.itemCode } });
-  return item;
+  const session = await mongoose.startSession();
+  let itemId: Types.ObjectId | undefined;
+  try {
+    await session.withTransaction(async () => {
+      const facility = await Facility.findOne({ _id: input.facilityId, organizationId: org, status: 'active' }).select('_id').session(session).lean();
+      if (!facility) fail(404, 'FACILITY_NOT_FOUND', 'The active facility was not found in this organization.');
+      const [created] = await InventoryItem.create([{
+        ...input, itemCode: input.itemCode.toUpperCase(), organizationId: org,
+        onHand: 0, createdBy: actor, updatedBy: actor
+      }], { session });
+      if (!created) fail(500, 'INVENTORY_ITEM_CREATE_FAILED', 'The inventory item could not be created.');
+      await recordAuditEvent({
+        organizationId: org, actorId: actor, action: 'inventory_item.created', entityType: 'inventory_item',
+        entityId: created._id, facilityId: created.facilityId,
+        summary: `Inventory item ${created.itemCode} created.`, details: { itemCode: created.itemCode }
+      }, session);
+      itemId = created._id;
+    });
+  } finally { await session.endSession(); }
+  if (!itemId) fail(500, 'INVENTORY_ITEM_CREATE_FAILED', 'The inventory item could not be created.');
+  return InventoryItem.findOne({ _id: itemId, organizationId: org }).lean();
 }
 
 export async function listInventoryItems(org: string, filters: { facilityId?: string; lowStock?: boolean }) {
@@ -129,7 +142,7 @@ export async function recordInventoryMovement(org: string, actor: string, itemId
   }
   const prior = await InventoryMovement.findOne({ organizationId: org, idempotencyKey: input.idempotencyKey }).lean();
   if (prior) {
-    if (String(prior.itemId) !== itemId || prior.type !== input.type || prior.quantityChange !== input.quantityChange || prior.reason !== input.reason) {
+    if (String(prior.itemId) !== itemId || prior.type !== input.type || prior.quantityChange !== input.quantityChange || prior.reason !== input.reason || (prior.reference ?? '') !== (input.reference ?? '')) {
       fail(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for a different stock movement.');
     }
     return prior;
@@ -161,7 +174,7 @@ export async function recordInventoryMovement(org: string, actor: string, itemId
     if (typeof error === 'object' && error !== null && 'code' in error && (error as { code?: number }).code === 11000) {
       const duplicate = await InventoryMovement.findOne({ organizationId: org, idempotencyKey: input.idempotencyKey }).lean();
       if (duplicate) {
-        if (String(duplicate.itemId) !== itemId || duplicate.type !== input.type || duplicate.quantityChange !== input.quantityChange || duplicate.reason !== input.reason) fail(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for a different stock movement.');
+        if (String(duplicate.itemId) !== itemId || duplicate.type !== input.type || duplicate.quantityChange !== input.quantityChange || duplicate.reason !== input.reason || (duplicate.reference ?? '') !== (input.reference ?? '')) fail(409, 'IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for a different stock movement.');
         return duplicate;
       }
     }
