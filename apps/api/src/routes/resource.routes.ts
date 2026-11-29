@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { z } from 'zod';
 import { authenticate, requireRoles } from '../auth/auth.middleware';
 import { Bed, Building, Department, Facility, Ward } from '../models/resource.model';
@@ -155,13 +155,34 @@ resourceRouter.patch('/beds/:bedId/status', requireRoles('owner', 'admin', 'mana
     const previousStatus = bed.status;
     // Compare-and-set the previous state so concurrent requests cannot both
     // transition the same bed from a stale status snapshot.
-    const updated = await Bed.findOneAndUpdate(
-      { _id: bedId, organizationId: org, status: previousStatus },
-      { $set: { status } },
-      { new: true, runValidators: true },
-    );
-    if (!updated) fail(409, 'BED_STATUS_CONFLICT', 'The bed status changed during this request. Refresh and try again.');
-    await recordAuditEvent({ organizationId: org, actorId: req.auth!.userId, action: 'bed.status_changed', entityType: 'bed', entityId: updated._id, facilityId: updated.facilityId, summary: `Bed ${updated.label} changed from ${previousStatus} to ${status}.`, details: { bedLabel: updated.label, fromStatus: previousStatus, toStatus: status } });
+    const session = await mongoose.startSession();
+    let updated: InstanceType<typeof Bed> | null = null;
+    try {
+      await session.withTransaction(async () => {
+        // The compare-and-set and audit append commit together. If either write
+        // fails, the bed remains in its previous state and no partial audit exists.
+        const changed = await Bed.findOneAndUpdate(
+          { _id: bedId, organizationId: org, status: previousStatus },
+          { $set: { status } },
+          { new: true, runValidators: true, session },
+        );
+        if (!changed) fail(409, 'BED_STATUS_CONFLICT', 'The bed status changed during this request. Refresh and try again.');
+        await recordAuditEvent({
+          organizationId: org,
+          actorId: req.auth!.userId,
+          action: 'bed.status_changed',
+          entityType: 'bed',
+          entityId: changed._id,
+          facilityId: changed.facilityId,
+          summary: `Bed ${changed.label} changed from ${previousStatus} to ${status}.`,
+          details: { bedLabel: changed.label, fromStatus: previousStatus, toStatus: status },
+        }, session);
+        updated = changed;
+      });
+    } finally {
+      await session.endSession();
+    }
+    if (!updated) fail(409, 'BED_STATUS_CONFLICT', 'The bed status could not be updated. Refresh and try again.');
     res.json({ success: true, data: updated });
   } catch (error) { next(error); }
 });
