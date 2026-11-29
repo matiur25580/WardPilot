@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose, { Types } from 'mongoose';
 import request from 'supertest';
 import { app } from '../app';
@@ -7,6 +7,7 @@ import { Membership, type MembershipRole } from '../models/membership.model';
 import { Organization } from '../models/organization.model';
 import { RefreshSession } from '../models/refresh-session.model';
 import { User } from '../models/user.model';
+import { AuditEvent } from '../models/audit-event.model';
 import { Bed, Building, Department, Facility, Ward } from '../models/resource.model';
 
 const mongoUri = process.env.MONGODB_URI;
@@ -169,6 +170,42 @@ integrationDescribe('resource registry HTTP integration (replica-set MongoDB)', 
     });
     expect(crossFacilityBuilding.status).toBe(404);
     expect(crossFacilityBuilding.body.error.code).toBe('BUILDING_NOT_FOUND');
+  });
+
+  it('allows only one concurrent request to transition a bed from the same observed state', async () => {
+    const responses = await Promise.all([
+      request(app).patch(`/api/v1/resources/beds/${bedId}/status`).set(auth(owner)).send({ status: 'reserved' }),
+      request(app).patch(`/api/v1/resources/beds/${bedId}/status`).set(auth(manager)).send({ status: 'reserved' }),
+    ]);
+
+    expect(responses.filter((response) => response.status === 200)).toHaveLength(1);
+    expect(responses.filter((response) => response.status === 409)).toHaveLength(1);
+    expect((await Bed.findById(bedId))?.status).toBe('reserved');
+    expect(await AuditEvent.countDocuments({
+      organizationId,
+      action: 'bed.status_changed',
+      entityId: bedId,
+    })).toBe(1);
+  });
+
+  it('rolls back a bed status change when its audit event cannot be written', async () => {
+    const auditCreate = vi.spyOn(AuditEvent, 'create').mockRejectedValueOnce(new Error('audit store unavailable'));
+    try {
+      const response = await request(app)
+        .patch(`/api/v1/resources/beds/${bedId}/status`)
+        .set(auth(owner))
+        .send({ status: 'reserved' });
+      expect(response.status).toBe(500);
+    } finally {
+      auditCreate.mockRestore();
+    }
+
+    expect((await Bed.findById(bedId))?.status).toBe('available');
+    expect(await AuditEvent.countDocuments({
+      organizationId,
+      action: 'bed.status_changed',
+      entityId: bedId,
+    })).toBe(0);
   });
 
   it('validates malformed filters, invalid floor bounds, and illegal bed status transitions', async () => {
