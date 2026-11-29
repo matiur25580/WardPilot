@@ -1,172 +1,342 @@
 # WardPilot
 
-**Smarter Hospital Operations. Better Resource Utilization. Connected Care.**
+**Hospital Operations & Capacity Intelligence Platform**
 
-WardPilot is an enterprise-oriented hospital operations and capacity intelligence platform. It is being developed as a modular web application for coordinating hospital resources and patient flow.
+WardPilot is a multi-tenant hospital operations platform for coordinating facility resources, bed capacity, patient-flow handoffs, workforce shifts and critical non-clinical inventory. It combines a React + TypeScript web application with an Express + TypeScript API and MongoDB persistence.
 
-> **Current stage: Milestone 7 — audit trail and governance.** The repository includes enterprise identity, tenant-scoped hospital resources, patient-flow operations, workforce shift scheduling and a critical-supply stock ledger. It is not a clinical EHR and does not provide diagnosis, orders, treatment plans or clinical decision support.
+> One governed operational workspace for hospital teams—without pretending to be a clinical EHR.
 
-## Technology
+## Project status
 
-| Layer | Technology |
-| --- | --- |
-| Web | React 18, TypeScript, Vite |
-| API | Node.js 20+, Express 4, TypeScript |
-| Database | MongoDB 7, Mongoose 8 |
-| Validation | Zod |
-| Authentication | bcryptjs, JWT, HTTP-only refresh cookie |
-| API security | Helmet, CORS allow-list, rate limiting, request-size limits |
-| Tests | Vitest, Supertest, Testing Library |
-| Tooling | npm workspaces, ESLint, Prettier |
-| Containers | Docker, Docker Compose |
-| CI | GitHub Actions |
+**Milestones 1–7 are merged into `main`.** Pull requests #1–#5 delivered the foundation through audit governance. A separate bed-status atomicity hardening PR (#6) is open and is not part of `main` until merged.
 
-## Repository layout
+| Milestone | Status | Implemented scope |
+| --- | --- | --- |
+| 1. Foundation | Merged | MERN TypeScript monorepo, environment validation, API health/readiness, Dockerfiles/Compose, tests and GitHub Actions CI |
+| 2. Identity & tenancy | Implemented on `main` | Registration/login, bcrypt password hashing, access/refresh token lifecycle, tenant-bound membership and role-based access |
+| 3. Hospital & resource registry | Merged — PR #1 | Tenant-scoped facilities, departments, buildings, wards and beds; validated bed status transitions |
+| 4. Patient-flow operations | Merged — PR #2 | Operational admissions, bed transfers, discharge handoffs and append-only patient-flow events |
+| 5. Workforce & inventory | Merged — PR #3 | Shift scheduling with overlap prevention, critical-supply catalogue and transaction-backed stock movement ledger |
+| 6. Operational intelligence | Merged — PR #4 | Tenant-scoped capacity, patient-flow, workforce and inventory aggregates with deterministic operational signals |
+| 7. Audit & governance | Merged — PR #5 | Role-restricted, tenant-scoped operational audit history with privacy allow-listing |
+
+A merged milestone indicates repository implementation, not a clinical certification, independent security audit or production-readiness approval. The open PR #6 is a separate hardening change; this README documents the current `main` branch.
+
+## Who WardPilot is for
+
+- **Hospital operations leaders** reviewing facility capacity and operational bottlenecks.
+- **Facility and resource administrators** maintaining buildings, wards, beds and bed-state workflows.
+- **Patient-flow coordinators** recording operational admission, transfer and discharge handoffs.
+- **Workforce managers** scheduling shifts and preventing overlapping assignments.
+- **Inventory coordinators** tracking non-clinical supply balances, stock movements and reorder thresholds.
+- **Organization administrators** managing tenant membership and role-based access.
+
+## Core capabilities on `main`
+
+### Enterprise identity and tenant access
+
+- Organization creation alongside user registration and an initial owner membership.
+- bcryptjs password hashing (12 rounds); password hashes are excluded from default model selection.
+- Short-lived signed access JWTs and rotating refresh credentials stored as SHA-256 hashes.
+- Refresh credentials delivered through an HttpOnly, same-site cookie; access tokens remain in browser memory.
+- Access tokens are bound to their refresh-session record, allowing session rotation/revocation to invalidate associated access.
+- Active organization membership and role are resolved server-side; clients cannot choose their tenant by submitting an organization ID.
+- Roles: `owner`, `admin`, `manager`, `staff` and `viewer`.
+
+### Hospital and resource registry
+
+- Tenant-scoped facilities, departments, buildings, wards and bed inventory.
+- Facility codes unique within an organization; department/building/ward codes unique within a facility; bed labels unique within a ward.
+- Ward creation validates its building and optional department against the same facility and tenant.
+- Bed states: `available`, `reserved`, `occupied`, `cleaning` and `maintenance`.
+- State transitions are validated to enforce safe operational handoffs, including cleaning after occupancy and preventing assignment while under maintenance.
+
+### Patient-flow operations
+
+- Operational admissions with tenant-scoped patient identifiers and minimal identity fields.
+- Bed allocation, transfer and discharge workflows use MongoDB transactions.
+- Transfers reserve an available destination bed and move the prior bed to cleaning within the transaction.
+- Discharge releases the occupied bed to cleaning and records the operational event.
+- Admission event history is tenant-scoped and records actor, event type, timestamp and relevant bed handoff context.
+- A partial unique index prevents more than one active admission for the same patient within an organization.
+
+**Clinical boundary:** this is an operational prototype, not an EHR or clinical workflow engine. It does not provide diagnosis, medication, treatment plans, clinical notes, orders, clinical decision support, consent management, patient portals, billing or national health-system integrations. Do not use it as a substitute for clinical systems or professional judgment.
+
+### Workforce scheduling
+
+- Facility-level day, evening, night and on-call shifts.
+- Assigned staff must be active, non-viewer organization members; optional departments must belong to the selected facility.
+- Shift windows must be positive and no longer than 16 hours.
+- Overlapping scheduled/confirmed shifts for the same staff member are rejected.
+- A tenant/member schedule lock serializes concurrent scheduling writes within a MongoDB transaction.
+- Controlled lifecycle: scheduled → confirmed/cancelled; confirmed → completed/cancelled.
+- Shift changes append actor-attributed events to shift history.
+
+### Critical-supply inventory
+
+- Facility-scoped items with item code, category, unit, on-hand balance, reorder point and par level.
+- Opening balance starts at zero; all stock changes use the movement ledger.
+- Receive, consume and adjustment movements validate quantity direction and prevent negative stock.
+- Stock balance updates and movement inserts occur in one MongoDB transaction.
+- Tenant-scoped idempotency keys prevent duplicate processing; reusing a key with a different payload returns a conflict.
+- Low-stock views identify items at or below their configured reorder point.
+
+This is a non-clinical inventory ledger. It is not a pharmacy dispensing or medication administration system. Batch/lot and expiry tracking, supplier integration, purchase requisitions and controlled-substance workflows are not implemented.
+
+### Operational intelligence
+
+- `GET /api/v1/intelligence/overview` returns tenant-scoped aggregate summaries.
+- Capacity: bed counts by operational status, occupancy and availability rates.
+- Patient flow: active admissions, admissions/discharges in a selected reporting window and average stay for discharges in that window.
+- Workforce: shift lifecycle counts and unique staff with overlapping shifts in the reporting window.
+- Inventory: active items, low-stock items and zero-stock items.
+- Deterministic threshold signals for occupancy at or above 90%, stock alerts, beds in maintenance and empty capacity scopes.
+
+These are descriptive aggregates, not predictions, diagnoses, staffing recommendations or automated operational actions. Occupancy is a point-in-time snapshot; workforce counts represent shift records, not actual attendance or credentialed staffing adequacy.
+
+### Audit and governance
+
+- `GET /api/v1/audit/events` is restricted to owner, admin and manager memberships.
+- Supports pagination and filters for action, entity type, facility and time window.
+- Tenant scope is derived from the authenticated membership.
+- Event coverage includes resource creation/bed status, patient-flow, workforce shifts and inventory movements.
+- Patient names, medical record numbers, phone numbers, admission reasons, diagnoses and free-text clinical notes are excluded from audit metadata.
+- Application-level update/delete operations are rejected for audit events.
+
+The audit trail is application-level append-only, not a cryptographic tamper-proof ledger. Some resource and inventory creation audit writes occur after the underlying mutation; transaction-backed patient-flow, shift and stock-movement audit writes share their workflow transaction.
+
+## Illustrative dashboard gallery
+
+The original SVG concepts below communicate possible workflows and information hierarchy. **They are documentation mockups, not screenshots of a deployed dashboard.** All names, counts, status values and timestamps are synthetic examples. They do not show real patient information. The gallery does not imply that every depicted chart or screen exists in the current UI.
+
+### 1. Hospital operations overview
+
+<p><img src="docs/readme-dashboard/01-hospital-operations-overview.svg" alt="Illustrative WardPilot hospital operations overview with synthetic aggregate metrics" width="100%"/></p>
+
+### 2. Facility and resource directory
+
+<p><img src="docs/readme-dashboard/02-facility-resource-directory.svg" alt="Illustrative facility, department, building and ward directory" width="100%"/></p>
+
+### 3. Bed capacity and status
+
+<p><img src="docs/readme-dashboard/03-bed-capacity-and-status.svg" alt="Illustrative bed capacity and validated operational status view" width="100%"/></p>
+
+### 4. Patient-flow coordination
+
+<p><img src="docs/readme-dashboard/04-patient-flow-coordination.svg" alt="Illustrative operational patient-flow coordination view" width="100%"/></p>
+
+### 5. Admission and transfer workflow
+
+<p><img src="docs/readme-dashboard/05-admission-and-transfer-workflow.svg" alt="Illustrative admission, bed allocation, transfer and discharge workflow" width="100%"/></p>
+
+### 6. Workforce shift scheduling
+
+<p><img src="docs/readme-dashboard/06-workforce-shift-scheduling.svg" alt="Illustrative workforce shift scheduling and coverage view" width="100%"/></p>
+
+### 7. Critical-supply inventory
+
+<p><img src="docs/readme-dashboard/07-critical-supply-inventory.svg" alt="Illustrative non-clinical critical supply inventory dashboard" width="100%"/></p>
+
+### 8. Inventory movement ledger
+
+<p><img src="docs/readme-dashboard/08-inventory-movement-ledger.svg" alt="Illustrative idempotent inventory movement ledger" width="100%"/></p>
+
+### 9. Capacity and operational intelligence
+
+<p><img src="docs/readme-dashboard/09-capacity-and-operational-intelligence.svg" alt="Illustrative aggregate capacity and deterministic operational signals" width="100%"/></p>
+
+### 10. Audit and governance
+
+<p><img src="docs/readme-dashboard/10-audit-and-governance.svg" alt="Illustrative role-restricted operational audit history" width="100%"/></p>
+
+### 11. Tenant access and security
+
+<p><img src="docs/readme-dashboard/11-tenant-access-and-security.svg" alt="Illustrative tenant-scoped membership and access control view" width="100%"/></p>
+
+### 12. Platform governance and roadmap
+
+<p><img src="docs/readme-dashboard/12-platform-governance-and-roadmap.svg" alt="Illustrative WardPilot platform governance and clinical scope boundaries" width="100%"/></p>
+
+## Architecture
+
+WardPilot is a modular monorepo with a React web client and an Express API. Domain logic is separated into authentication, resource, patient-flow, workforce/inventory operations, intelligence and audit modules.
 
 ```text
-.
+WardPilot/
 ├── apps/
-│   ├── api/src/
-│   │   ├── auth/          # schemas, token service, authentication and RBAC middleware
-│   │   ├── config/        # validated environment and MongoDB connection
-│   │   ├── middleware/    # centralized API errors and 404 handling
-│   │   ├── models/        # users, organizations, memberships and refresh sessions
-│   │   └── routes/        # health and tenant-scoped organization endpoints
-│   └── web/src/           # React sign-in and organization registration experience
-├── .github/workflows/    # CI pipeline
-├── .env.example
-├── docker-compose.yml
+│   ├── api/
+│   │   └── src/
+│   │       ├── auth/              # Authentication and role middleware
+│   │       ├── config/            # Validated environment and MongoDB
+│   │       ├── middleware/        # Origin checks and API errors
+│   │       ├── models/            # Tenant-scoped Mongoose models
+│   │       ├── routes/            # Resource, patient-flow, operations, intelligence, audit
+│   │       └── services/          # Domain rules and transactional workflows
+│   └── web/src/                   # React workspace and operational panels
+├── docs/                          # Domain, security and governance documentation
+├── .github/workflows/             # GitHub Actions CI
 ├── Dockerfile.api
 ├── Dockerfile.web
-└── package.json          # npm workspaces and shared scripts
+├── docker-compose.yml
+└── package.json                   # npm workspaces and shared scripts
 ```
 
-## Prerequisites
+**Request flow:** React client → versioned REST API (`/api/v1`) → origin/authentication/role checks and Zod validation → domain services → MongoDB.
+
+Tenant-owned queries derive organization scope from verified membership context. Never trust an organization ID or role supplied by a client.
+
+## Technology stack
+
+| Area | Technologies |
+| --- | --- |
+| Frontend | React 18, TypeScript, Vite |
+| Backend | Node.js 20+, Express 4, TypeScript |
+| Database | MongoDB 7, Mongoose 8 |
+| Validation | Zod |
+| Authentication | bcryptjs, JWT, HttpOnly refresh cookie |
+| API security | Helmet, CORS allow-list, rate limiting, request-size limits, trusted-origin checks |
+| Testing | Vitest, Supertest, Testing Library |
+| Tooling | npm workspaces, ESLint, Prettier |
+| Containers | Docker, Docker Compose |
+| CI | GitHub Actions, MongoDB replica-set test service |
+
+## Getting started
+
+### Prerequisites
 
 - Node.js 20.11 or newer
 - npm 10.2 or newer
-- MongoDB 7+ (local installation or Docker)
+- MongoDB 7+
 - Docker Engine and Docker Compose plugin (optional)
 
-## Local development
+### 1. Clone and install
 
-1. Clone the repository and install dependencies:
+```bash
+git clone https://github.com/matiur25580/WardPilot.git
+cd WardPilot
+npm install
+```
 
-   ```bash
-   git clone https://github.com/matiur25580/WardPilot.git
-   cd WardPilot
-   npm install
-   ```
+### 2. Configure environment
 
-2. Create a local environment file and replace both JWT secret placeholders with different, random values (at least 32 characters each):
+```bash
+cp .env.example .env
+```
 
-   ```bash
-   cp .env.example .env
-   ```
+Replace both JWT secret placeholders with different, randomly generated values of at least 32 characters. Never commit real secrets. Production startup rejects the development secret defaults.
 
-3. Start MongoDB locally, or start the full containerized stack with `docker compose up --build`.
-4. For a local non-container run, start the web and API workspaces with `npm run dev`.
+### 3. Start the services
 
-   - Web: http://localhost:5173
-   - API liveness: http://localhost:4000/health
-   - API readiness: http://localhost:4000/api/v1/health
+For a standard local run, start MongoDB and run:
 
-The API connects to MongoDB before listening. The readiness endpoint returns HTTP 503 when MongoDB is disconnected.
+```bash
+npm run dev
+```
+
+- Web: `http://localhost:5173`
+- API liveness: `http://localhost:4000/health`
+- API readiness: `http://localhost:4000/api/v1/health`
+
+The API connects to MongoDB before listening; readiness returns HTTP 503 when MongoDB is disconnected.
+
+### MongoDB transaction requirement
+
+Admission, transfer, discharge, shift scheduling and inventory movement workflows use MongoDB transactions and require a replica-set-capable MongoDB deployment. The committed `docker-compose.yml` provides a simple MongoDB container and does **not** initialize a replica set; configure a replica set for local testing of transaction-backed flows. The GitHub Actions workflow explicitly starts and initializes a MongoDB replica set for integration tests.
+
+### Docker Compose
+
+```bash
+docker compose up --build
+```
+
+Stop with `docker compose down`. Running `docker compose down -v` permanently removes the local MongoDB volume and its data.
 
 ## Environment variables
 
+The committed `.env.example` is the source of truth:
+
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| NODE_ENV | Runtime mode | development |
-| API_PORT | API listening port | 4000 |
-| API_HOST | API bind address | 0.0.0.0 |
-| API_BASE_PATH | Versioned API prefix | /api/v1 |
-| CLIENT_ORIGIN | Exact allowed browser origin | http://localhost:5173 |
-| MONGODB_URI | MongoDB connection string | mongodb://127.0.0.1:27017/wardpilot |
-| JWT_ACCESS_SECRET | Signing secret for short-lived access tokens | Development-only fallback |
-| JWT_REFRESH_SECRET | Separate signing secret for refresh tokens | Development-only fallback |
-| JWT_ACCESS_TTL | Access token lifetime | 15m |
-| JWT_REFRESH_TTL | Refresh session lifetime | 7d |
-| VITE_API_BASE_URL | Browser-visible API base URL | http://localhost:4000/api/v1 |
+| `NODE_ENV` | Runtime mode | `development` |
+| `API_PORT` | API listening port | `4000` |
+| `API_HOST` | API bind address | `0.0.0.0` |
+| `API_BASE_PATH` | Versioned API prefix | `/api/v1` |
+| `CLIENT_ORIGIN` | Exact allowed browser origin | `http://localhost:5173` |
+| `LOG_LEVEL` | Log verbosity | `info` |
+| `MONGODB_URI` | MongoDB connection string | Local WardPilot database |
+| `JWT_ACCESS_SECRET` | Access-token signing secret | Development placeholder only |
+| `JWT_REFRESH_SECRET` | Separate refresh-token signing secret | Development placeholder only |
+| `JWT_ACCESS_TTL` | Access-token lifetime | `15m` |
+| `JWT_REFRESH_TTL` | Refresh-session lifetime | `7d` |
+| `VITE_API_BASE_URL` | Browser-visible API base URL | `http://localhost:4000/api/v1` |
 
-Production startup rejects the development JWT secret defaults. Configure independent, randomly generated secrets in the deployment secret manager. Only variables prefixed with `VITE_` are exposed to browser code; never put secrets in Vite variables.
+Only `VITE_` variables are exposed to browser code. Never put secrets in Vite variables.
 
-## Authentication and tenant model
+## API surface
 
-- Registration creates a user, a new organization and an initial `owner` membership.
-- Passwords are hashed with bcryptjs (12 rounds); password hashes are never selected by default.
-- Login returns a short-lived signed access token. The refresh JWT is stored only as an HTTP-only, same-site cookie; the browser UI keeps the access token in memory and does not persist it in local storage.
-- Refresh tokens are stored as SHA-256 hashes in MongoDB and rotated on successful refresh. Access tokens are bound to their refresh-session record, so rotation, logout or detected token reuse invalidates the associated access token immediately. Reuse of an already-rotated token revokes active sessions for that user and organization.
-- Logout revokes the presented refresh session and clears its cookie.
-- Browser-origin checks reject cross-origin authentication mutations when an Origin header is present; CORS remains an additional browser access policy, not a substitute for server-side authorization.
-- Authenticated requests resolve the current active membership from MongoDB. Organization ID and role are taken from that membership, not trusted from client-supplied request fields.
-- Membership roles are `owner`, `admin`, `manager`, `staff` and `viewer`. Organization member listing is available to owner/admin/manager; adding an existing WardPilot account is restricted to owner/admin.
-- Tenant-owned queries must always include the authenticated `req.auth.tenantId` / `req.auth.organizationId` scope. Do not accept a tenant ID from an untrusted request body or query string.
+All domain endpoints are mounted beneath `/api/v1`.
 
-### API endpoints
+| Base path | Purpose | Reference |
+| --- | --- | --- |
+| `/auth` | Registration, login, refresh, logout and current identity | [Auth routes](apps/api/src/auth/auth.routes.ts) |
+| `/organizations` | Current organization and membership directory | [Organization routes](apps/api/src/routes/organization.routes.ts) |
+| `/resources` | Facilities, departments, buildings, wards and beds | [Resource routes](apps/api/src/routes/resource.routes.ts) |
+| `/patient-flow` | Admissions, transfers, discharges and event history | [Patient-flow routes](apps/api/src/routes/patient-flow.routes.ts) |
+| `/operations` | Workforce shifts, inventory and movement history | [Workforce & inventory](docs/workforce-and-inventory.md) |
+| `/intelligence` | Aggregate capacity and operational signals | [Operational intelligence](docs/operational-intelligence.md) |
+| `/audit` | Role-restricted operational audit events | [Audit governance](docs/audit-governance.md) |
 
-All endpoints below are under `/api/v1`.
+Consult the domain documentation and route schemas for exact methods, validation, permissions and response behavior.
 
-| Method | Endpoint | Access | Purpose |
-| --- | --- | --- | --- |
-| POST | `/auth/register` | Public | Create account, organization and owner membership |
-| POST | `/auth/login` | Public, rate limited | Authenticate and issue tokens |
-| POST | `/auth/refresh` | Refresh cookie | Rotate refresh session |
-| POST | `/auth/logout` | Refresh cookie | Revoke current refresh session |
-| GET | `/auth/me` | Access token | Return current user and organization |
-| GET | `/organizations/current` | Access token | Return the authenticated tenant |
-| GET | `/organizations/members` | Owner/admin/manager | List organization members |
-| GET/POST | `/resources/facilities` | Authenticated / owner-admin-manager | List or register facilities |
-| GET/POST | `/resources/departments` | Authenticated / owner-admin-manager | List or create facility departments |
-| GET/POST | `/resources/buildings` | Authenticated / owner-admin-manager | List or create buildings and floor counts |
-| GET/POST | `/resources/wards` | Authenticated / owner-admin-manager | List or create wards linked to a building and optional department |
-| GET/POST | `/resources/beds` | Authenticated / owner-admin-manager | List or create bed inventory |
-| PATCH | `/resources/beds/:bedId/status` | Owner/admin/manager/staff | Transition a bed through allowed operational states |
-| GET/POST | `/patient-flow/admissions` | Authenticated / owner-admin-manager-staff | List active admissions or admit a patient to an available bed |
-| POST | `/patient-flow/admissions/:admissionId/transfer` | Owner/admin/manager/staff | Atomically move an active admission to another available bed |
-| POST | `/patient-flow/admissions/:admissionId/discharge` | Owner/admin/manager/staff | Complete an operational discharge and release bed to cleaning |
-| GET | `/patient-flow/admissions/:admissionId/events` | Authenticated | Read tenant-scoped admission event history |
-| POST | `/organizations/members` | Owner/admin | Add an existing user to this organization |
+## Security, privacy and production boundaries
 
-The member-add endpoint does not send invitations or emails; the target user must already have a WardPilot account. Resource APIs always derive the organization scope from the authenticated membership. Facility codes are unique per organization; department/building/ward codes are unique within a facility; bed labels are unique within a ward. Ward creation verifies that its building and optional department belong to the same facility and tenant. Bed status transitions enforce a cleaning step after occupancy and prevent assignment while under maintenance. Patient-flow records use tenant-scoped patient identifiers (medical record number plus minimal identity fields), transactional bed allocation, transfer and discharge, and append-only actor/timestamped operational events. A partial unique index also prevents more than one active admission for the same patient within an organization. Admission/transfer/discharge require MongoDB transactions, so MongoDB must run as a replica set (including local development) for these workflows. Ownership transfer, organization switching, password reset, email verification, MFA and administrative session management are not implemented yet.
+Implemented controls include:
 
-## Shared scripts
+- Password hashing, short-lived access tokens and rotating hashed refresh sessions.
+- HttpOnly refresh cookies and browser-origin checks for authentication mutations.
+- Active membership and role resolution on protected requests.
+- Tenant-scoped queries for organization-owned resources and operational aggregates.
+- Zod validation, Helmet, CORS allow-list, rate limits and request-size limits.
+- Transaction-backed patient-flow, shift and stock movement workflows.
+- Audit metadata allow-listing that excludes patient-identifiable and clinical free text.
 
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Run API and web development servers together |
-| `npm run dev:api` / `npm run dev:web` | Run one workspace |
-| `npm run lint` | Run ESLint |
-| `npm run format` | Format supported files |
-| `npm run format:check` | Check formatting |
-| `npm run typecheck` | Type-check both workspaces |
-| `npm run test` | Run workspace tests |
-| `npm run build` | Build API and web workspaces |
-| `npm run check` | Run lint, type-check, tests and builds |
+Before real deployment, the project still needs independent security and privacy review, TLS/deployment hardening, CSRF protections appropriate to the final domain topology, email verification, password reset, MFA, session/device administration, distributed rate-limit storage, backup/restore and incident-response runbooks, and regulatory/domain-expert assessment. Registration currently uses compensating cleanup rather than a multi-document transaction. The audit history is not cryptographically tamper-proof. These are material limitations, not claims of completed production readiness.
 
-## Docker Compose
+## Testing and quality checks
 
-Run `docker compose up --build` to start MongoDB, API and web containers. Stop with `docker compose down`. Removing the volume with `docker compose down -v` permanently deletes local MongoDB container data.
+Run from the repository root:
 
-## Security boundaries and known limitations
+```bash
+npm run lint
+npm run typecheck
+npm run test
+npm run build
+npm run check
+```
 
-This is an evolving application foundation, not a certified or production-ready healthcare system. Before real deployment, add independent security review, TLS and secure deployment configuration, CSRF protections appropriate to the final domain topology, email verification, password reset, MFA, audit trails, session/device management, rate-limit storage suitable for multiple API replicas, backup/restore procedures, privacy controls and regulatory review. Authentication and tenancy must be accompanied by tests for cross-tenant access denial before adding patient or clinical workflows.
+- API tests use Vitest and Supertest.
+- Web tests use Vitest and Testing Library.
+- The CI workflow starts MongoDB 7 as a replica set, installs dependencies, then runs lint, type-check, tests and builds.
+- Transaction-backed integration tests are enabled in CI using `WARDPILOT_INTEGRATION_TESTS=true`.
 
-Registration currently creates organization/user/membership records using compensating cleanup rather than a multi-document transaction, so a MongoDB replica-set transaction strategy should be introduced before critical production workflows.
+A defined CI workflow is not proof that a particular commit has passed. Check the GitHub Actions run attached to the commit you intend to evaluate.
 
 ## Roadmap
 
-1. **Milestone 1 — Foundation:** monorepo, React/TypeScript, Express/TypeScript, MongoDB config, tests, Docker and CI.
-2. **Milestone 2 — Identity and tenancy:** user authentication, organization registration, rotating refresh sessions, membership and role-aware tenant context.
-3. **Milestone 3 — Hospital registry:** hospitals, facilities, wards, beds and operational master data.
-4. **Milestone 4 — Patient flow operations:** admissions, transfers, discharge coordination and workflow state transitions.
-5. **Milestone 5 — Workforce and inventory:** staff scheduling, overlap prevention, shift event history, critical supply register, low-stock indicators and idempotent inventory movements (implementation on feature branch).
-6. **Milestone 6 — Operational intelligence:** tenant-scoped capacity, patient-flow, workforce and inventory summaries with deterministic operational signals.
-7. **Milestone 7 — Audit and governance:** role-restricted tenant-scoped audit history for critical operational changes.
+Future work includes deeper operational hardening, improved organization administration and deployment/observability runbooks. Clinical EHR functionality, diagnosis, medication, orders and treatment recommendations are explicitly outside the current product scope. See the domain documents for detailed constraints and follow-up test requirements.
 
-Milestone 6 adds aggregate operational intelligence. See [Operational intelligence documentation](docs/operational-intelligence.md) for metric definitions and limitations. See [Audit trail and governance](docs/audit-governance.md) for event coverage, privacy boundaries and limitations. Roadmap items are plans, not claims of existing functionality. Patient flow is an operational prototype only. It does not replace clinical documentation or hospital information systems. The current release has no consent management, patient portal, clinical notes, diagnosis, medication, orders, insurance, billing, or integration with national health systems. Clinical workflows, privacy, security, regulatory requirements and operational safety require domain-expert review before real-world use.
+## Engineering documentation
+
+- [Workforce scheduling and critical inventory](docs/workforce-and-inventory.md)
+- [Operational intelligence and metric definitions](docs/operational-intelligence.md)
+- [Audit trail, privacy boundaries and governance](docs/audit-governance.md)
+- [CI workflow](.github/workflows/ci.yml)
+- [Environment example](.env.example)
+
+## Contributing
+
+Use a focused branch, keep changes within the relevant domain, add tests for expected and failure paths (especially tenant and authorization boundaries), update documentation and environment examples, and never commit secrets or personal data. Keep clinical functionality out of scope unless the product boundary and domain safety requirements are explicitly reviewed.
 
 ## License
 
-No license has been added yet. All rights reserved unless and until a license is explicitly selected.
-\n\nSee [Workforce and inventory documentation](docs/workforce-and-inventory.md) for endpoint permissions, lifecycle rules and transaction requirements.\n
+No open-source license is currently declared. All rights reserved unless and until a license is explicitly selected.
