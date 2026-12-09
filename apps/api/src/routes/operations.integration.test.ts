@@ -67,7 +67,7 @@ integrationDescribe('operations inventory HTTP integration (replica-set MongoDB)
   });
 
   it('rolls back inventory item creation when the required audit write fails', async () => {
-    vi.spyOn(AuditEvent, 'create').mockRejectedValueOnce(new Error('simulated audit storage failure'));
+    vi.spyOn(AuditEvent.prototype, 'save').mockImplementationOnce(async () => { throw new Error('simulated audit storage failure'); });
 
     const response = await request(app).post('/api/v1/operations/inventory').set(auth(owner)).send(itemPayload('ROLLBACK-001'));
 

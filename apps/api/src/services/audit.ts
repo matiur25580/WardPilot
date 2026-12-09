@@ -11,7 +11,7 @@ export function sanitizeAuditDetails(details:Record<string,unknown>={}) {
  return safe;
 }
 export async function recordAuditEvent(input:{organizationId:string|Types.ObjectId;actorId:string|Types.ObjectId;action:string;entityType:string;entityId:string|Types.ObjectId;facilityId?:string|Types.ObjectId|null;summary:string;details?:Record<string,unknown>},session?:ClientSession){
- const [event]=await AuditEvent.create([{...input,details:sanitizeAuditDetails(input.details)}],session?{session}:{});
+ const event=await new AuditEvent({...input,details:sanitizeAuditDetails(input.details)}).save(session?{session}:{});
  if(!event)throw new Error('Audit event could not be recorded.');
  return event;
 }

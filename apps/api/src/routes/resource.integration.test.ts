@@ -189,7 +189,7 @@ integrationDescribe('resource registry HTTP integration (replica-set MongoDB)', 
   });
 
   it('rolls back a bed status change when its audit event cannot be written', async () => {
-    const auditCreate = vi.spyOn(AuditEvent, 'create').mockRejectedValueOnce(new Error('audit store unavailable'));
+    const auditSave = vi.spyOn(AuditEvent.prototype, 'save').mockImplementationOnce(async () => { throw new Error('audit store unavailable'); });
     try {
       const response = await request(app)
         .patch(`/api/v1/resources/beds/${bedId}/status`)
@@ -197,7 +197,7 @@ integrationDescribe('resource registry HTTP integration (replica-set MongoDB)', 
         .send({ status: 'reserved' });
       expect(response.status).toBe(500);
     } finally {
-      auditCreate.mockRestore();
+      auditSave.mockRestore();
     }
 
     expect((await Bed.findById(bedId))?.status).toBe('available');

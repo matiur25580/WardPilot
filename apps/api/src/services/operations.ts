@@ -41,18 +41,18 @@ export async function createStaffShift(org: string, actor: string, input: {
         startAt: { $lt: new Date(input.endAt) }, endAt: { $gt: new Date(input.startAt) }
       }).select('_id').session(session).lean();
       if (overlap) fail(409, 'STAFF_SHIFT_OVERLAP', 'This staff member already has a scheduled or confirmed shift during the selected time.');
-      const [created] = await StaffShift.create([{
+      const created = await new StaffShift({
         organizationId: org, facilityId: input.facilityId, ...(input.departmentId ? { departmentId: input.departmentId } : {}),
         userId: input.userId, shiftType: input.shiftType, roleLabel: input.roleLabel ?? '',
         startAt: new Date(input.startAt), endAt: new Date(input.endAt), notes: input.notes ?? '',
         createdBy: actor, updatedBy: actor
-      }], { session });
+      }).save({ session });
       if (!created) fail(500, 'SHIFT_CREATE_FAILED', 'The staff shift could not be created.');
       shiftId = created._id;
-      await StaffShiftEvent.create([{
+      await new StaffShiftEvent({
         organizationId: org, shiftId: created._id, actorId: actor, action: 'created',
         details: { userId: input.userId, facilityId: input.facilityId, startAt: input.startAt, endAt: input.endAt }
-      }], { session });
+      }).save({ session });
       await recordAuditEvent({ organizationId: org, actorId: actor, action: 'staff_shift.created', entityType: 'staff_shift', entityId: created._id, facilityId: input.facilityId, summary: 'Staff shift created.', details: { shiftType: input.shiftType, startAt: input.startAt, endAt: input.endAt } }, session);
     });
   } finally { await session.endSession(); }
@@ -87,9 +87,9 @@ export async function transitionStaffShift(org: string, actor: string, id: strin
       if (status === 'completed') shift.completedAt = new Date();
       if (status === 'cancelled') shift.cancelledAt = new Date();
       await shift.save({ session });
-      await StaffShiftEvent.create([{
+      await new StaffShiftEvent({
         organizationId: org, shiftId: shift._id, actorId: actor, action: status, details: { from: previous, to: status }
-      }], { session });
+      }).save({ session });
       await recordAuditEvent({ organizationId: org, actorId: actor, action: 'staff_shift.status_changed', entityType: 'staff_shift', entityId: shift._id, facilityId: shift.facilityId, summary: `Staff shift changed from ${previous} to ${status}.`, details: { fromStatus: previous, toStatus: status } }, session);
     });
   } finally { await session.endSession(); }
@@ -107,10 +107,10 @@ export async function createInventoryItem(org: string, actor: string, input: {
     await session.withTransaction(async () => {
       const facility = await Facility.findOne({ _id: input.facilityId, organizationId: org, status: 'active' }).select('_id').session(session).lean();
       if (!facility) fail(404, 'FACILITY_NOT_FOUND', 'The active facility was not found in this organization.');
-      const [created] = await InventoryItem.create([{
+      const created = await new InventoryItem({
         ...input, itemCode: input.itemCode.toUpperCase(), organizationId: org,
         onHand: 0, createdBy: actor, updatedBy: actor
-      }], { session });
+      }).save({ session });
       if (!created) fail(500, 'INVENTORY_ITEM_CREATE_FAILED', 'The inventory item could not be created.');
       await recordAuditEvent({
         organizationId: org, actorId: actor, action: 'inventory_item.created', entityType: 'inventory_item',
@@ -161,11 +161,11 @@ export async function recordInventoryMovement(org: string, actor: string, itemId
         { new: true, session, runValidators: true }
       );
       if (!updated) fail(409, 'INVENTORY_CONCURRENT_UPDATE', 'Stock changed during this request. Reload and retry.');
-      const [movement] = await InventoryMovement.create([{
+      const movement = await new InventoryMovement({
         organizationId: org, facilityId: item.facilityId, itemId: item._id, type: input.type,
         quantityChange: input.quantityChange, balanceAfter: balance, reason: input.reason,
         reference: input.reference ?? '', idempotencyKey: input.idempotencyKey, actorId: actor
-      }], { session });
+      }).save({ session });
       if (!movement) fail(500, 'INVENTORY_MOVEMENT_FAILED', 'The stock movement could not be recorded.');
       await recordAuditEvent({ organizationId: org, actorId: actor, action: 'inventory.movement_recorded', entityType: 'inventory_movement', entityId: movement._id, facilityId: item.facilityId, summary: `Inventory ${input.type} movement recorded for ${item.itemCode}.`, details: { itemCode: item.itemCode, quantityChange: input.quantityChange, balanceAfter: balance } }, session);
       movementId = movement._id;
